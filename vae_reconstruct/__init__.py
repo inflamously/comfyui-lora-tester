@@ -46,22 +46,26 @@ from .nodes.router import VAEReconstructRouter
 from .nodes.single import VAEReconstructSingle
 from .nodes.image import VAEReconstructImage
 from .nodes.latent import VAEReconstructLatent
+from .nodes.optimize import VAEReconstructOptimize
 
 NODE_CLASS_MAPPINGS = {
     "VAEReconstructRouter": VAEReconstructRouter,
     "VAEReconstructSingle": VAEReconstructSingle,
     "VAEReconstructImage": VAEReconstructImage,
     "VAEReconstructLatent": VAEReconstructLatent,
+    "VAEReconstructOptimize": VAEReconstructOptimize,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "VAEReconstructRouter": "VAE Reconstruct - Router (Dataset QA)",
     "VAEReconstructSingle": "VAE Reconstruct - Single Image (Dataset QA)",
     "VAEReconstructImage": "VAE Reconstruct - Image Scan (Dataset QA)",
     "VAEReconstructLatent": "VAE Reconstruct - Latent Scan (Dataset QA)",
+    "VAEReconstructOptimize": "VAE Reconstruct - Latent Optimize (Round-Trip)",
 }
 
 __all__ = [
     "VAEReconstructRouter",
     "VAEReconstructSingle", "VAEReconstructImage", "VAEReconstructLatent",
+    "VAEReconstructOptimize",
     "NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS",
 ]

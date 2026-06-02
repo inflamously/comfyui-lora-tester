@@ -4,6 +4,7 @@ from .lora_folder_differ import LoraFolderDiffer
 from .lora_check import LoraFolderStepper
 from .vae_reconstruct import (
     VAEReconstructRouter, VAEReconstructSingle, VAEReconstructImage, VAEReconstructLatent,
+    VAEReconstructOptimize,
 )
 
 NODE_CLASS_MAPPINGS = {
@@ -14,7 +15,8 @@ NODE_CLASS_MAPPINGS = {
     "VAEReconstructRouter": VAEReconstructRouter,
     "VAEReconstructSingle": VAEReconstructSingle,
     "VAEReconstructImage": VAEReconstructImage,
-    "VAEReconstructLatent": VAEReconstructLatent
+    "VAEReconstructLatent": VAEReconstructLatent,
+    "VAEReconstructOptimize": VAEReconstructOptimize
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -25,5 +27,6 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "VAEReconstructRouter": "VAE Reconstruct - Router (Dataset QA)",
     "VAEReconstructSingle": "VAE Reconstruct - Single Image (Dataset QA)",
     "VAEReconstructImage": "VAE Reconstruct - Image Scan (Dataset QA)",
-    "VAEReconstructLatent": "VAE Reconstruct - Latent Scan (Dataset QA)"
+    "VAEReconstructLatent": "VAE Reconstruct - Latent Scan (Dataset QA)",
+    "VAEReconstructOptimize": "VAE Reconstruct - Latent Optimize (Round-Trip)"
 }
