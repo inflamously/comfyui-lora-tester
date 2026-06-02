@@ -65,29 +65,36 @@ def _fsm_device_dtype(vae):
     return p.device, p.dtype
 
 
-def _detaint_decoder(model):
+def _detaint_decoder(model, upcast_fp32=True):
     """ComfyUI loads VAE weights under torch.inference_mode(), so the params are
     'inference tensors' autograd refuses to save for backward. We cannot mutate
     them in place (`p.data = ...` bumps a version counter inference tensors lack);
-    instead REPLACE each tainted param/buffer object with an equal-valued normal
-    clone (clone must run with inference_mode OFF).
+    instead REPLACE each tainted param/buffer object with a normal clone (clone
+    must run with inference_mode OFF). Floating tensors are upcast to fp32 when
+    upcast_fp32: a good VAE's round-trip error is ~0.3%, smaller than fp16/bf16
+    gradient noise, so optimizing in half precision makes no progress - fp32 gives
+    the gradient loop clean signal. Restored to original dtype afterward.
 
-    This is TEMPORARY: returns a restore() closure that puts the original objects
-    back. We must restore before any further vae.decode, because the live model is
-    shared with ComfyUI's ModelPatcher - leaving it swapped makes the wrapper
-    decode differently (and silently mutates the user's cached VAE)."""
+    TEMPORARY: returns restore() that puts the original objects back. Must restore
+    before any further vae.decode - the live model is shared with ComfyUI's
+    ModelPatcher; leaving it swapped corrupts later decodes and mutates the cache."""
     saved = []
+
+    def _norm(t):
+        c = t.clone()
+        return c.float() if (upcast_fp32 and c.is_floating_point()) else c
+
     with torch.inference_mode(False), torch.no_grad():
         for m in model.modules():
             for name, p in list(m._parameters.items()):
                 if p is not None and p.is_inference():
                     saved.append(("p", m, name, p))
                     m._parameters[name] = torch.nn.Parameter(
-                        p.clone(), requires_grad=p.requires_grad)
+                        _norm(p), requires_grad=p.requires_grad)
             for name, buf in list(m._buffers.items()):
                 if buf is not None and buf.is_inference():
                     saved.append(("b", m, name, buf))
-                    m._buffers[name] = buf.clone()
+                    m._buffers[name] = _norm(buf)
 
     def restore():
         for kind, m, name, orig in saved:
@@ -143,12 +150,8 @@ def _optimize_one(vae, target_bhwc, steps, lr, loss_type, patience, log_prefix):
     target = target_bhwc[:, :, :, :3]
     base_mae, base_rms = _mae_rms(baseline[0], target[0])
 
-    # Calibrate the residual affine against the real decode at z0 (~identity once
-    # process_output is applied) so the gradient loop optimizes the true pixels.
-    dev, dt = _fsm_device_dtype(vae)
-    with torch.no_grad():
-        raw0 = _fsm_decode_rgb(vae, z0, dev, dt, 1.0, 0.0)
-    a, b = _calibrate_affine(raw0, baseline.to(raw0.device))
+    dev, _ = _fsm_device_dtype(vae)
+    proxy_dt = torch.float32  # detainted decoder is upcast to fp32 for clean grad
 
     # Rebuild the latent + target as brand-new normal tensors (numpy round-trip)
     # so no inference-mode taint from the ambient prompt execution clings to them.
@@ -157,12 +160,19 @@ def _optimize_one(vae, target_bhwc, steps, lr, loss_type, patience, log_prefix):
 
     best_loss, best_step, stale = float("inf"), 0, 0
     best_z_np = z0_np  # falls back to the un-optimized latent if nothing improves
+    traj = []  # proxy loss per step, for the diagnostic line
 
-    # Detaint the decoder weights so autograd can save them for backward, then
-    # ALWAYS restore them (finally) so the live ComfyUI VAE is left untouched and
+    # Detaint (+upcast) the decoder so autograd can save it for backward, then
+    # ALWAYS restore it (finally) so the live ComfyUI VAE is left untouched and
     # the post-loop vae.decode matches the baseline decode exactly.
     restore = _detaint_decoder(vae.first_stage_model)
     try:
+        # Calibrate the residual affine against the real decode at z0 (~identity
+        # once process_output is applied), now using the fp32 detainted decoder.
+        with torch.inference_mode(False), torch.no_grad():
+            raw0 = _fsm_decode_rgb(vae, torch.from_numpy(z0_np), dev, proxy_dt, 1.0, 0.0)
+        a, b = _calibrate_affine(raw0, baseline.to(raw0.device))
+
         # The loop must escape ComfyUI's torch.inference_mode() AND re-enable grad.
         with torch.inference_mode(False), torch.enable_grad():
             z = torch.from_numpy(z0_np).clone().requires_grad_(True)
@@ -172,7 +182,7 @@ def _optimize_one(vae, target_bhwc, steps, lr, loss_type, patience, log_prefix):
 
             for step in range(int(steps)):
                 opt.zero_grad(set_to_none=True)
-                recon = _fsm_decode_rgb(vae, z, dev, dt, a, b)
+                recon = _fsm_decode_rgb(vae, z, dev, proxy_dt, a, b)
                 if not checked_grad:
                     if not recon.requires_grad:
                         raise RuntimeError(
@@ -185,6 +195,7 @@ def _optimize_one(vae, target_bhwc, steps, lr, loss_type, patience, log_prefix):
 
                 # Score the latent we just evaluated (before this step mutates it).
                 lv = float(loss.detach())
+                traj.append(lv)
                 if lv < best_loss - 1e-6:
                     best_loss, best_z_np, best_step, stale = (
                         lv, z.detach().to(torch.float32).cpu().numpy(), step, 0)
@@ -210,6 +221,13 @@ def _optimize_one(vae, target_bhwc, steps, lr, loss_type, patience, log_prefix):
                     break
     finally:
         restore()
+
+    # Diagnostic: proxy-loss trajectory tells whether the loop overshot (loss rose
+    # off step 0), made progress (fell), or sat flat (no headroom / dead gradient).
+    if traj:
+        print(f"{log_prefix} proxy loss: init={traj[0]:.6f} "
+              f"min={min(traj):.6f}@{traj.index(min(traj))} "
+              f"final={traj[-1]:.6f} ({len(traj)} steps)")
 
     # Rebuild best_z as a NORMAL tensor (we are back under ambient inference_mode
     # here) so the LATENT we hand downstream carries no inference taint, then score
