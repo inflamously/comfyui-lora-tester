@@ -44,16 +44,30 @@ def _fit_linear(o, r):
     return float(a), float(rm - a * om)
 
 
+def _smooth(v, w):
+    """Box moving-average (w bins) to kill per-bin noise; edges zero-padded."""
+    if w <= 1:
+        return v
+    return np.convolve(v, np.ones(w) / w, mode="same")
+
+
 def _fit_curve(o, r, k):
-    """Monotone per-channel transfer LUT: bin orig into k bins, take mean recon
-    per bin, force non-decreasing. Returns (xc, fr) with f: xc -> fr."""
+    """Monotone per-channel transfer LUT, anchored to the robust linear fit.
+
+    The transfer is f(o) = a*o + b + smoothed_residual: the line carries the bulk
+    (so the curve never underperforms linear), and a heavily SMOOTHED per-bin
+    residual adds the highlight knee only where it is consistent. On a near-identity
+    VAE the residual is just noise -> smoothing crushes it -> curve == linear.
+    Empty bins contribute zero residual (graceful fall back to the line there).
+    Returns (xc, fr) with f: xc -> fr."""
+    a, b = _fit_linear(o, r)
     idx = np.clip((o * k).astype(np.int64), 0, k - 1)
     xc = (np.arange(k) + 0.5) / k
-    fr = xc.copy()
-    for b in range(k):
-        m = idx == b
-        if m.any():
-            fr[b] = r[m].mean()
+    cnts = np.bincount(idx, minlength=k).astype(np.float64)
+    res_sum = np.bincount(idx, weights=(r - (a * o + b)), minlength=k)
+    res = np.where(cnts > 0, res_sum / np.maximum(cnts, 1.0), 0.0)
+    res = _smooth(res, max(1, round(k / 8)))
+    fr = a * xc + b + res
     fr = np.maximum.accumulate(fr)  # isotonic (the transfer is monotone)
     return xc, fr
 
@@ -113,7 +127,7 @@ def _corr_strip(orig, baseline, corrected, diff_amplify, blur_sigma, sil_thresh,
 
 
 def run_predistort(vae, image, target_resolution, fit_mode, curve_bins, strength,
-                   diff_amplify, blur_sigma, sil_thresh, sil_fill):
+                   safe_revert, diff_amplify, blur_sigma, sil_thresh, sil_fill):
     strips, sils, pre_imgs, lines = [], [], [], []
     s = float(strength)
     k = int(curve_bins)
@@ -139,8 +153,10 @@ def run_predistort(vae, image, target_resolution, fit_mode, curve_bins, strength
         base_mae = _mae(recon0[0], orig[0])
         corr_mae = _mae(recon1[0], orig[0])
         corrected, used_pre, note = recon1[0], pre_t[0], ""
-        # Safety: predistort is measured, but clipping/noise can still regress.
-        if corr_mae > base_mae:
+        # Safety: predistort is measured, but clipping/noise/overcorrection can
+        # regress. With safe_revert, fall back to baseline; without it, ship the
+        # (possibly worse-MAE) aggressive result and report the true number.
+        if corr_mae > base_mae and safe_revert:
             corrected, used_pre, corr_mae, note = recon0[0], orig[0], base_mae, " (no gain; kept baseline)"
 
         strip, sil = _corr_strip(orig[0], recon0[0], corrected,

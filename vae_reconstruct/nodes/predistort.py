@@ -29,8 +29,10 @@ class VAEReconstructPredistort:
                     "tooltip": "curve = monotone per-channel LUT (catches the highlight knee); linear = per-channel slope/intercept only."}),
                 "curve_bins": ("INT", {"default": 24, "min": 4, "max": 256, "step": 1,
                     "tooltip": "Bins for the curve LUT (ignored for linear). More bins = finer transfer, noisier on small images."}),
-                "strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.05,
-                    "tooltip": "Blend of the predistortion. 1 = full correction, 0 = original input. Lower if the correction overshoots."}),
+                "strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 4.0, "step": 0.05,
+                    "tooltip": "Correction gain. 1 = exact measured inverse; >1 OVERCORRECTS (more aggressive); <1 gentler; 0 = original input."}),
+                "safe_revert": ("BOOLEAN", {"default": True,
+                    "tooltip": "Fall back to baseline if the correction doesn't lower round-trip MAE. Turn OFF to force the aggressive result through (e.g. high strength) even if MAE rises."}),
                 "diff_amplify": ("FLOAT", {"default": 4.0, "min": 1.0, "max": 50.0, "step": 0.5}),
                 "blur_sigma": ("FLOAT", {"default": 6.0, "min": 0.5, "max": 50.0, "step": 0.5}),
                 "sil_thresh": ("INT", {"default": -1, "min": -1, "max": 255, "step": 1}),
@@ -44,6 +46,7 @@ class VAEReconstructPredistort:
     CATEGORY = "dataset/qa/optimize"
 
     def run(self, vae, image, target_resolution, fit_mode, curve_bins, strength,
-            diff_amplify, blur_sigma, sil_thresh, sil_fill):
+            safe_revert, diff_amplify, blur_sigma, sil_thresh, sil_fill):
         return run_predistort(vae, image, target_resolution, fit_mode, curve_bins,
-                              strength, diff_amplify, blur_sigma, sil_thresh, sil_fill)
+                              strength, safe_revert, diff_amplify, blur_sigma,
+                              sil_thresh, sil_fill)
