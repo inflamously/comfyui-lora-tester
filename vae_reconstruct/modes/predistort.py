@@ -23,7 +23,7 @@ import numpy as np
 import torch
 
 from ..common.image_utils import _resize_long_edge, _to_tensor, _to_pil
-from ..common.visualize import _label_panel, _diff_to_sil_tensor, _pad_batch
+from ..common.visualize import _label_panel, _diff_to_sil_tensor, _pad_batch, _text_banner
 
 
 def _mae(a, b):
@@ -126,51 +126,118 @@ def _corr_strip(orig, baseline, corrected, diff_amplify, blur_sigma, sil_thresh,
     return strip, sil
 
 
+def _frange(lo, hi, step):
+    """Inclusive strength grid lo..hi by step (capped at 200 points)."""
+    lo, hi = float(lo), float(hi)
+    if hi < lo:
+        lo, hi = hi, lo
+    if not step or step <= 0:
+        return [hi]
+    out, v, n = [], lo, 0
+    while v <= hi + 1e-9 and n < 200:
+        out.append(round(v, 4))
+        v += step
+        n += 1
+    if not out:
+        return [round(hi, 4)]
+    if out[-1] < hi - 1e-9:  # always test the endpoint, even on an uneven step
+        out.append(round(hi, 4))
+    return out
+
+
+def _eval_strength(vae, o_np, pre_full_np, s, orig0):
+    """Blend the full predistortion by s, round-trip it, return (mae, pre, recon)."""
+    pre_np = np.clip(o_np * (1.0 - s) + pre_full_np * s, 0.0, 1.0)
+    pre_t = torch.from_numpy(pre_np).unsqueeze(0).float()
+    with torch.no_grad():
+        recon1 = _decode_rgb(vae, vae.encode(pre_t)).clamp(0, 1)
+    return _mae(recon1[0], orig0), pre_t[0], recon1[0]
+
+
+def _log(msg):
+    """Flushed so progress shows live in the ComfyUI console during a long sweep."""
+    print(f"[vae-rt-predistort] {msg}", flush=True)
+
+
+def _make_pbar(total):
+    """ComfyUI UI progress bar (shows movement on the node); None if unavailable."""
+    try:
+        from comfy.utils import ProgressBar
+        return ProgressBar(total)
+    except Exception:
+        return None
+
+
 def run_predistort(vae, image, target_resolution, fit_mode, curve_bins, strength,
-                   safe_revert, diff_amplify, blur_sigma, sil_thresh, sil_fill):
+                   safe_revert, sweep, sweep_min, sweep_max, sweep_step,
+                   diff_amplify, blur_sigma, sil_thresh, sil_fill):
     strips, sils, pre_imgs, lines = [], [], [], []
     s = float(strength)
     k = int(curve_bins)
-    for i in range(int(image.shape[0])):
+    cand = _frange(sweep_min, sweep_max, sweep_step) if sweep else [s]
+    n_frames = int(image.shape[0])
+    pbar = _make_pbar(n_frames * len(cand))
+    _log(f"start: {n_frames} frame(s) x {len(cand)} strength(s) "
+         f"{'(sweep ' + str(cand) + ')' if sweep else f'[{s}]'} = "
+         f"{n_frames * len(cand)} round-trip(s), fit={fit_mode}")
+    for i in range(n_frames):
         pil = _resize_long_edge(_to_pil(image[i]), target_resolution)
         px = _to_tensor(pil)
         orig = px[:, :, :, :3]
 
-        # Baseline round-trip + measure the transfer from (orig, recon).
+        # Baseline round-trip + measure the transfer + the full (s=1) inverse ONCE.
         with torch.no_grad():
             recon0 = _decode_rgb(vae, vae.encode(orig)).clamp(0, 1)
         o_np = orig[0].cpu().numpy()
-        r_np = recon0[0].cpu().numpy()
-        transfer = _fit_transfer(o_np, r_np, fit_mode, k)
-
-        # Predistort the input (blended by strength) and round-trip again.
-        pre_np = _predistort(o_np, transfer, fit_mode)
-        pre_np = np.clip(o_np * (1.0 - s) + pre_np * s, 0.0, 1.0)
-        pre_t = torch.from_numpy(pre_np).unsqueeze(0).float()
-        with torch.no_grad():
-            recon1 = _decode_rgb(vae, vae.encode(pre_t)).clamp(0, 1)
-
+        transfer = _fit_transfer(o_np, recon0[0].cpu().numpy(), fit_mode, k)
+        pre_full_np = _predistort(o_np, transfer, fit_mode)
         base_mae = _mae(recon0[0], orig[0])
-        corr_mae = _mae(recon1[0], orig[0])
-        corrected, used_pre, note = recon1[0], pre_t[0], ""
-        # Safety: predistort is measured, but clipping/noise/overcorrection can
-        # regress. With safe_revert, fall back to baseline; without it, ship the
-        # (possibly worse-MAE) aggressive result and report the true number.
+        _log(f"frame {i}/{n_frames - 1}: baseline MAE {base_mae:.5f}, "
+             f"{_transfer_str(transfer, fit_mode)}")
+
+        # Evaluate each candidate strength (one round-trip each) and pick the best.
+        results = []
+        for j, sv in enumerate(cand):
+            mae, pre0, rec1 = _eval_strength(vae, o_np, pre_full_np, sv, orig[0])
+            results.append((sv, mae, pre0, rec1))
+            tag = "" if not sweep else f"  [{j + 1}/{len(cand)}]"
+            mark = "  <- best so far" if mae == min(r[1] for r in results) else ""
+            _log(f"  frame {i} s={sv:.2f} -> MAE {mae:.5f}{tag}{mark}")
+            if pbar:
+                pbar.update(1)
+        chosen_s, corr_mae, used_pre, corrected = min(results, key=lambda t: t[1])
+        note = ""
         if corr_mae > base_mae and safe_revert:
-            corrected, used_pre, corr_mae, note = recon0[0], orig[0], base_mae, " (no gain; kept baseline)"
+            chosen_s, corr_mae, used_pre, corrected, note = (
+                0.0, base_mae, orig[0], recon0[0], " (no gain; kept baseline)")
 
         strip, sil = _corr_strip(orig[0], recon0[0], corrected,
                                  diff_amplify, blur_sigma, sil_thresh, sil_fill)
+
+        # Bake the measured stats (and the sweep table) onto the preview.
+        drop = (1 - corr_mae / base_mae) * 100 if base_mae > 0 else 0.0
+        mae_line = (f"frame {i}  MAE {base_mae:.5f} -> {corr_mae:.5f} "
+                    f"({drop:+.1f}%){note}   [fit={fit_mode} strength={chosen_s:.2f}"
+                    f"{' (best of sweep)' if sweep else ''}]")
+        fit_line = _transfer_str(transfer, fit_mode)
+        banner_lines = [mae_line, fit_line]
+        if sweep:
+            tbl = "  ".join(f"{sv:.2f}:{m:.5f}{'*' if sv == chosen_s else ''}"
+                            for sv, m, _, _ in results)
+            banner_lines.append(f"sweep {tbl}")
+        banner = _text_banner(strip.shape[1], banner_lines)
+        strip = torch.cat([banner, strip], dim=0)
+
         strips.append(strip)
         sils.append(sil)
         pre_imgs.append(used_pre)
 
-        drop = (1 - corr_mae / base_mae) * 100 if base_mae > 0 else 0.0
-        line = (f"frame {i}: MAE {base_mae:.5f} -> {corr_mae:.5f} ({drop:+.1f}%){note} | "
-                f"{_transfer_str(transfer, fit_mode)}")
-        print(f"[vae-rt-predistort] {line}")
-        lines.append(line)
+        full = " | ".join(banner_lines)
+        _log(full)
+        lines.append(full)
 
+    tag = (f"sweep {sweep_min}..{sweep_max}/{sweep_step}" if sweep
+           else f"strength={s}")
     status = (f"Predistort-corrected {len(strips)} image(s) "
-              f"[fit={fit_mode}, bins={k}, strength={s}]\n" + "\n".join(lines))
+              f"[fit={fit_mode}, bins={k}, {tag}]\n" + "\n".join(lines))
     return (_pad_batch(strips), _pad_batch(sils), _pad_batch(pre_imgs), status)

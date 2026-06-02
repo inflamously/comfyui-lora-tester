@@ -35,6 +35,20 @@ def _label_panel(t, text, strip_h=24, font_scale=0.5, thickness=1):
     return torch.cat([bar_t, t], dim=0)  # [strip_h+H, W, 3]
 
 
+def _text_banner(width, lines, line_h=22, pad=8, font_scale=0.55, thickness=1):
+    """Dark banner with white multi-line text, [H, width, 3] float 0..1. For
+    baking a node's measured stats onto its preview image (visible without wiring
+    the status string anywhere). Long lines are clipped at the edge."""
+    width = int(max(1, width))
+    h = pad * 2 + line_h * max(1, len(lines))
+    bar = np.zeros((h, width, 3), dtype=np.uint8)
+    for i, t in enumerate(lines):
+        cv2.putText(bar, str(t), (8, pad + line_h * (i + 1) - 6),
+                    cv2.FONT_HERSHEY_SIMPLEX, font_scale,
+                    (255, 255, 255), thickness, cv2.LINE_AA)
+    return torch.from_numpy(bar.astype(np.float32) / 255.0)
+
+
 def _diff_to_sil_tensor(diff_t, blur_sigma, sil_thresh, fill):
     arr = (diff_t.clamp(0, 1).cpu().numpy() * 255).astype(np.uint8)
     thresh = None if sil_thresh < 0 else sil_thresh
