@@ -10,7 +10,9 @@ def diff_to_silhouette(diff, blur_sigma=6.0, thresh=None, fill=False):
     g = diff if diff.ndim == 2 else cv2.cvtColor(diff, cv2.COLOR_RGB2GRAY)
     g = g.astype(np.float32)
     g = 255 - g
-    k = max(1, int(blur_sigma * 4) | 1)  # odd kernel size from sigma
+    k = max(1, int(blur_sigma * 4))
+    if k % 2 == 0:
+        k += 1  # GaussianBlur needs an odd kernel size
     dens = cv2.GaussianBlur(g, (k, k), blur_sigma)
     dens = cv2.normalize(dens, None, 0, 255, cv2.NORM_MINMAX)
     if thresh is None:
@@ -70,11 +72,7 @@ def _pad_batch(tensors):
     max_w = max(t.shape[1] for t in tensors)
     padded = []
     for t in tensors:
-        ph, pw = t.shape[0], t.shape[1]
-        if ph < max_h or pw < max_w:
-            p = torch.zeros(max_h, max_w, 3, dtype=t.dtype, device=t.device)
-            p[:ph, :pw, :] = t
-            padded.append(p)
-        else:
-            padded.append(t)
+        canvas = torch.zeros(max_h, max_w, 3, dtype=t.dtype, device=t.device)
+        canvas[:t.shape[0], :t.shape[1], :] = t
+        padded.append(canvas)
     return torch.stack(padded, dim=0)

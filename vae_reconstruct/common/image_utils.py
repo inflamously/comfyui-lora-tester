@@ -59,7 +59,7 @@ def _fit_to_bucket(img, bw, bh):
 
 def _to_tensor(img):
     a = np.array(img).astype(np.float32) / 255.0
-    return torch.from_numpy(a)[None,]  # [1, H, W, C]
+    return torch.from_numpy(a).unsqueeze(0)  # [1, H, W, C]
 
 
 def _to_pil(t):  # t: [H, W, C] float 0..1

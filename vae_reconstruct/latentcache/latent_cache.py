@@ -58,23 +58,28 @@ def _scope_dirs_for_cache(lpath, latent_root=None, input_root=None):
     return dirs
 
 
+def _longest_prefix_match(cache_stem, images, fold_case):
+    """Image in `images` whose stem is the longest one with
+    cache_stem == stem + '_' + ... . `fold_case` compares case-insensitively."""
+    target = cache_stem.lower() if fold_case else cache_stem
+    best = None
+    best_len = -1
+    for p in images:
+        stem = p.stem.lower() if fold_case else p.stem
+        if target.startswith(stem + "_") and len(stem) > best_len:
+            best = p
+            best_len = len(stem)
+    return best
+
+
 def _match_by_prefix(cache_stem, images):
     """ai-toolkit cache name is '{image_basename_no_ext}_{hash}', so the source is
-    the image whose stem is the longest one with cache_stem == stem + '_' + ... .
-    Case-sensitive first, then case-insensitive fallback (Windows-friendly)."""
-    best = None
-    for p in images:
-        st = p.stem
-        if cache_stem.startswith(st + "_") and (best is None or len(st) > len(best[0])):
-            best = (st, p)
-    if best:
-        return best[1]
-    cs = cache_stem.lower()
-    for p in images:
-        st = p.stem.lower()
-        if cs.startswith(st + "_") and (best is None or len(st) > len(best[0])):
-            best = (st, p)
-    return best[1] if best else None
+    the image whose stem is the longest matching prefix. Try a case-sensitive
+    match first, then fall back to case-insensitive (Windows-friendly)."""
+    match = _longest_prefix_match(cache_stem, images, fold_case=False)
+    if match is None:
+        match = _longest_prefix_match(cache_stem, images, fold_case=True)
+    return match
 
 
 def _read_meta(path):
