@@ -32,6 +32,7 @@ import time
 
 import numpy as np
 import torch
+import torch.utils.checkpoint as _ckpt
 
 from ..common.image_utils import _resize_long_edge, _to_tensor, _to_pil
 from ..common.visualize import _label_panel, _diff_to_sil_tensor, _pad_batch
@@ -121,14 +122,23 @@ def _calibrate_affine(raw_bhwc, ref_bhwc):
     return float(a), float(b)
 
 
-def _fsm_decode_rgb(vae, z, dev, dt, a, b):
+def _fsm_decode_rgb(vae, z, dev, dt, a, b, use_ckpt=False):
     """DIFFERENTIABLE decode via the raw nn.Module first_stage_model.decode + the
     VAE's own process_output (ComfyUI's vae.decode wrapper blocks autograd; this
     path does not). process_output is what makes this match vae.decode EXACTLY -
     a crude scalar-affine proxy has more error than a good VAE's round-trip, so it
     diverges. Returns [1,H,W,C] float RGB. The residual affine (a,b) only corrects
-    a leftover gap if process_output is absent."""
-    raw = vae.first_stage_model.decode(z.to(dev, dt))
+    a leftover gap if process_output is absent.
+
+    use_ckpt wraps the decode in gradient checkpointing: backward recomputes the
+    decoder forward instead of storing all of its (high-res) activations, which is
+    what makes per-image optimization fit in VRAM."""
+    zz = z.to(dev, dt)
+    dec = vae.first_stage_model.decode
+    if use_ckpt and zz.requires_grad:
+        raw = _ckpt.checkpoint(dec, zz, use_reentrant=False)
+    else:
+        raw = dec(zz)
     po = getattr(vae, "process_output", None)
     if callable(po):
         raw = po(raw)  # raw -> pixel space, exactly as vae.decode does (BCHW)
@@ -138,7 +148,7 @@ def _fsm_decode_rgb(vae, z, dev, dt, a, b):
     return a * raw + b
 
 
-def _optimize_one(vae, target_bhwc, steps, lr, loss_type, patience, log_prefix):
+def _optimize_one(vae, target_bhwc, steps, lr, loss_type, patience, fp32_grad, log_prefix):
     """Run Adam on the latent for one frame. Returns (baseline_rgb, optimized_rgb,
     best_z, baseline_mae, optimized_mae, baseline_rms, optimized_rms, steps_run)."""
     # Encode once (no grad) to get the starting latent + the baseline decode.
@@ -150,8 +160,10 @@ def _optimize_one(vae, target_bhwc, steps, lr, loss_type, patience, log_prefix):
     target = target_bhwc[:, :, :, :3]
     base_mae, base_rms = _mae_rms(baseline[0], target[0])
 
-    dev, _ = _fsm_device_dtype(vae)
-    proxy_dt = torch.float32  # detainted decoder is upcast to fp32 for clean grad
+    dev, native_dt = _fsm_device_dtype(vae)
+    # fp32 gives clean gradients but ~2x the VRAM; let the caller drop to native
+    # dtype to fit. Gradient checkpointing (below) is what keeps either in budget.
+    proxy_dt = torch.float32 if fp32_grad else native_dt
 
     # Rebuild the latent + target as brand-new normal tensors (numpy round-trip)
     # so no inference-mode taint from the ambient prompt execution clings to them.
@@ -162,13 +174,15 @@ def _optimize_one(vae, target_bhwc, steps, lr, loss_type, patience, log_prefix):
     best_z_np = z0_np  # falls back to the un-optimized latent if nothing improves
     traj = []  # proxy loss per step, for the diagnostic line
 
-    # Detaint (+upcast) the decoder so autograd can save it for backward, then
-    # ALWAYS restore it (finally) so the live ComfyUI VAE is left untouched and
-    # the post-loop vae.decode matches the baseline decode exactly.
-    restore = _detaint_decoder(vae.first_stage_model)
+    # Detaint the decoder so autograd can save it for backward (optionally upcast
+    # to fp32), then ALWAYS restore it (finally) so the live ComfyUI VAE is left
+    # untouched and the post-loop vae.decode matches the baseline decode exactly.
+    restore = _detaint_decoder(vae.first_stage_model, upcast_fp32=fp32_grad)
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
     try:
         # Calibrate the residual affine against the real decode at z0 (~identity
-        # once process_output is applied), now using the fp32 detainted decoder.
+        # once process_output is applied), using the detainted decoder.
         with torch.inference_mode(False), torch.no_grad():
             raw0 = _fsm_decode_rgb(vae, torch.from_numpy(z0_np), dev, proxy_dt, 1.0, 0.0)
         a, b = _calibrate_affine(raw0, baseline.to(raw0.device))
@@ -177,12 +191,21 @@ def _optimize_one(vae, target_bhwc, steps, lr, loss_type, patience, log_prefix):
         with torch.inference_mode(False), torch.enable_grad():
             z = torch.from_numpy(z0_np).clone().requires_grad_(True)
             target_t = torch.from_numpy(target_np)
-            opt = torch.optim.Adam([z], lr=lr)
+
+            # Backtracking / trust-region descent: a good VAE's loss valley around
+            # z0 is narrow, so a fixed lr overshoots it almost every frame. Keep the
+            # best latent; when it plateaus, REVERT to best, halve the step, restart
+            # Adam. This adapts the step size per frame instead of guessing one lr.
+            cur_lr = float(lr)
+            lr_floor = float(lr) * (0.5 ** 7)  # ~1/128 of the start, then give up
+            plateau = max(2, int(patience)) if patience else 5
+            opt = torch.optim.Adam([z], lr=cur_lr)
+            no_improve = 0
             checked_grad = False
 
             for step in range(int(steps)):
                 opt.zero_grad(set_to_none=True)
-                recon = _fsm_decode_rgb(vae, z, dev, proxy_dt, a, b)
+                recon = _fsm_decode_rgb(vae, z, dev, proxy_dt, a, b, use_ckpt=True)
                 if not checked_grad:
                     if not recon.requires_grad:
                         raise RuntimeError(
@@ -196,11 +219,23 @@ def _optimize_one(vae, target_bhwc, steps, lr, loss_type, patience, log_prefix):
                 # Score the latent we just evaluated (before this step mutates it).
                 lv = float(loss.detach())
                 traj.append(lv)
-                if lv < best_loss - 1e-6:
-                    best_loss, best_z_np, best_step, stale = (
-                        lv, z.detach().to(torch.float32).cpu().numpy(), step, 0)
+                if lv < best_loss - 1e-7:
+                    best_loss, best_z_np, best_step = (
+                        lv, z.detach().to(torch.float32).cpu().numpy(), step)
+                    no_improve = 0
                 else:
-                    stale += 1
+                    no_improve += 1
+
+                # Plateaued -> shrink the step and restart from the best latent.
+                if no_improve >= plateau:
+                    cur_lr *= 0.5
+                    if cur_lr < lr_floor:
+                        break  # step size exhausted -> converged (or no headroom)
+                    with torch.no_grad():
+                        z.copy_(torch.from_numpy(best_z_np).to(z.device, z.dtype))
+                    opt = torch.optim.Adam([z], lr=cur_lr)
+                    no_improve = 0
+                    continue  # recompute cleanly at z=best with the smaller step
 
                 try:
                     loss.backward()
@@ -214,11 +249,6 @@ def _optimize_one(vae, target_bhwc, steps, lr, loss_type, patience, log_prefix):
                             f"through. Original: {e}") from e
                     raise
                 opt.step()
-
-                if patience and stale >= patience:
-                    print(f"{log_prefix} early stop at step {step + 1} "
-                          f"(no improvement for {patience} steps)")
-                    break
     finally:
         restore()
 
@@ -268,17 +298,33 @@ def _opt_strip(orig, baseline, optimized, diff_amplify, blur_sigma, sil_thresh, 
     return strip, sil
 
 
+def _is_oom(e):
+    return isinstance(e, getattr(torch.cuda, "OutOfMemoryError", ())) or \
+        ("out of memory" in str(e).lower())
+
+
 def run_latent_optimize(vae, image, target_resolution, steps, lr, loss_type,
-                        patience, diff_amplify, blur_sigma, sil_thresh, sil_fill):
+                        patience, fp32_grad, diff_amplify, blur_sigma, sil_thresh, sil_fill):
     strips, sils, opt_latents, lines = [], [], [], []
     t0 = time.time()
     for i in range(int(image.shape[0])):
         pil = _resize_long_edge(_to_pil(image[i]), target_resolution)
         px = _to_tensor(pil)
         prefix = f"[vae-rt-opt] frame {i}"
-        (baseline, optimized, best_z, base_mae, opt_mae,
-         base_rms, opt_rms, ran) = _optimize_one(
-            vae, px[:, :, :, :3], steps, lr, loss_type, patience, prefix)
+        try:
+            (baseline, optimized, best_z, base_mae, opt_mae,
+             base_rms, opt_rms, ran) = _optimize_one(
+                vae, px[:, :, :, :3], steps, lr, loss_type, patience, fp32_grad, prefix)
+        except RuntimeError as e:
+            if _is_oom(e):
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+                raise RuntimeError(
+                    "VAE latent-optimize ran out of VRAM. Backprop through a full "
+                    "decode is memory-heavy. Try, in order: lower target_resolution "
+                    f"(was {target_resolution}); turn off fp32_grad; reduce steps. "
+                    f"Original: {e}") from e
+            raise
 
         strip, sil = _opt_strip(px[0], baseline, optimized,
                                 diff_amplify, blur_sigma, sil_thresh, sil_fill)

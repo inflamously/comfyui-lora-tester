@@ -47,6 +47,7 @@ from .nodes.single import VAEReconstructSingle
 from .nodes.image import VAEReconstructImage
 from .nodes.latent import VAEReconstructLatent
 from .nodes.optimize import VAEReconstructOptimize
+from .nodes.predistort import VAEReconstructPredistort
 
 NODE_CLASS_MAPPINGS = {
     "VAEReconstructRouter": VAEReconstructRouter,
@@ -54,6 +55,7 @@ NODE_CLASS_MAPPINGS = {
     "VAEReconstructImage": VAEReconstructImage,
     "VAEReconstructLatent": VAEReconstructLatent,
     "VAEReconstructOptimize": VAEReconstructOptimize,
+    "VAEReconstructPredistort": VAEReconstructPredistort,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "VAEReconstructRouter": "VAE Reconstruct - Router (Dataset QA)",
@@ -61,11 +63,12 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "VAEReconstructImage": "VAE Reconstruct - Image Scan (Dataset QA)",
     "VAEReconstructLatent": "VAE Reconstruct - Latent Scan (Dataset QA)",
     "VAEReconstructOptimize": "VAE Reconstruct - Latent Optimize (Round-Trip)",
+    "VAEReconstructPredistort": "VAE Reconstruct - Predistort Correct (Round-Trip)",
 }
 
 __all__ = [
     "VAEReconstructRouter",
     "VAEReconstructSingle", "VAEReconstructImage", "VAEReconstructLatent",
-    "VAEReconstructOptimize",
+    "VAEReconstructOptimize", "VAEReconstructPredistort",
     "NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS",
 ]

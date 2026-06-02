@@ -27,14 +27,16 @@ class VAEReconstructOptimize:
                 "image": ("IMAGE",),
                 "target_resolution": ("INT", {"default": 1024, "min": 0, "max": 8192, "step": 16,
                     "tooltip": "Long edge is resized to this (dims rounded to a VAE-safe multiple). 0 = keep native size."}),
-                "steps": ("INT", {"default": 30, "min": 1, "max": 500, "step": 1,
-                    "tooltip": "Max Adam steps on the latent. ~20-50 is the useful range; early-stop usually ends it sooner."}),
-                "lr": ("FLOAT", {"default": 0.02, "min": 0.0001, "max": 1.0, "step": 0.001,
-                    "tooltip": "Adam learning rate on the latent. A good VAE has tiny round-trip error and little headroom; high lr overshoots."}),
+                "steps": ("INT", {"default": 60, "min": 1, "max": 500, "step": 1,
+                    "tooltip": "Max optimizer steps on the latent. Backtracking restarts consume some, so allow headroom (~60)."}),
+                "lr": ("FLOAT", {"default": 0.05, "min": 0.0001, "max": 1.0, "step": 0.001,
+                    "tooltip": "Starting Adam step on the latent. Auto-halves on plateau (backtracking), so this is just the upper bound - a too-high start self-corrects."}),
                 "loss_type": (["l1", "l2", "l1+l2"], {"default": "l1",
                     "tooltip": "Pixel loss minimized. l1 = robust mean-abs; l2 = penalize big errors harder."}),
-                "patience": ("INT", {"default": 8, "min": 0, "max": 200, "step": 1,
-                    "tooltip": "Early-stop after this many steps with no improvement. 0 disables early stop."}),
+                "patience": ("INT", {"default": 5, "min": 0, "max": 200, "step": 1,
+                    "tooltip": "Plateau window: steps with no improvement before halving the step size and reverting to the best latent. The run ends once the step size is exhausted. 0 = default (5)."}),
+                "fp32_grad": ("BOOLEAN", {"default": True,
+                    "tooltip": "Optimize in fp32 for clean gradients (a good VAE's error is below fp16 noise). Uses ~2x VRAM - turn OFF if you hit out-of-memory."}),
                 "diff_amplify": ("FLOAT", {"default": 4.0, "min": 1.0, "max": 50.0, "step": 0.5}),
                 "blur_sigma": ("FLOAT", {"default": 6.0, "min": 0.5, "max": 50.0, "step": 0.5}),
                 "sil_thresh": ("INT", {"default": -1, "min": -1, "max": 255, "step": 1}),
@@ -48,7 +50,7 @@ class VAEReconstructOptimize:
     CATEGORY = "dataset/qa/optimize"
 
     def run(self, vae, image, target_resolution, steps, lr, loss_type,
-            patience, diff_amplify, blur_sigma, sil_thresh, sil_fill):
+            patience, fp32_grad, diff_amplify, blur_sigma, sil_thresh, sil_fill):
         return run_latent_optimize(vae, image, target_resolution, steps, lr,
-                                   loss_type, patience, diff_amplify, blur_sigma,
-                                   sil_thresh, sil_fill)
+                                   loss_type, patience, fp32_grad, diff_amplify,
+                                   blur_sigma, sil_thresh, sil_fill)
