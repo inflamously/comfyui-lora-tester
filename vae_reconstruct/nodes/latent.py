@@ -1,7 +1,7 @@
 """Node: VAE Reconstruct - Latent Scan.
 
 Decodes ai-toolkit cached latents found under `latent_folder` and compares each
-against its (exactly-cropped) source image. See mode.py.
+against its (exactly-cropped) source image. See ../modes/latent.py.
 
 Design: this node does NOT load a VAE. Wire ComfyUI's "Load VAE" node into the
 `vae` input. ComfyUI handles scaling/latent-format/device/tiling correctly.
@@ -11,7 +11,8 @@ import os
 
 import folder_paths
 
-from .mode import run_latent_mode
+from ..modes.latent import run_latent_mode
+from ..common.routing import MODE_LATENT, is_skipped, blank_result
 
 
 class VAEReconstructLatent:
@@ -28,6 +29,8 @@ class VAEReconstructLatent:
                 "sil_fill": ("BOOLEAN", {"default": False}),
             },
             "optional": {
+                "mode": ("STRING", {"default": "", "forceInput": True,
+                    "tooltip": "Optional: wire from the Router. This node runs only when mode == 'latent cache'."}),
                 "input_folder": ("STRING", {"default": "",
                     "tooltip": "Optional separate image root mirroring the latent tree. Used to find source images when they don't sit beside the cache."}),
                 "latent_key": ("STRING", {"default": "",
@@ -50,7 +53,9 @@ class VAEReconstructLatent:
         return float("nan")
 
     def run(self, vae, latent_folder, diff_amplify, blur_sigma, sil_thresh, sil_fill,
-            input_folder="", latent_key="", scale=1.0, shift=0.0):
+            mode="", input_folder="", latent_key="", scale=1.0, shift=0.0):
+        if is_skipped(mode, MODE_LATENT):
+            return blank_result(f"skipped (mode={mode})")
         out_dir = folder_paths.get_temp_directory()
         os.makedirs(out_dir, exist_ok=True)
         if not (latent_folder and latent_folder.strip()):

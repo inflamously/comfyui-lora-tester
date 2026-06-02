@@ -1,7 +1,7 @@
 """Node: VAE Reconstruct - Image Scan.
 
 Encodes every image in a folder through the VAE (encode -> decode) and writes
-ORIGINAL | RECONSTRUCTION | DIFF | SILHOUETTE strips. See mode.py.
+ORIGINAL | RECONSTRUCTION | DIFF | SILHOUETTE strips. See ../modes/image.py.
 
 Design: this node does NOT load a VAE. Wire ComfyUI's "Load VAE" node into the
 `vae` input. ComfyUI handles scaling/latent-format/device/tiling correctly.
@@ -11,7 +11,8 @@ import os
 
 import folder_paths
 
-from .mode import run_image_mode
+from ..modes.image import run_image_mode
+from ..common.routing import MODE_FOLDER, is_skipped, blank_result
 
 
 class VAEReconstructImage:
@@ -27,6 +28,10 @@ class VAEReconstructImage:
                 "sil_thresh": ("INT", {"default": -1, "min": -1, "max": 255, "step": 1}),
                 "sil_fill": ("BOOLEAN", {"default": False}),
             },
+            "optional": {
+                "mode": ("STRING", {"default": "", "forceInput": True,
+                    "tooltip": "Optional: wire from the Router. This node runs only when mode == 'image folder'."}),
+            },
         }
 
     RETURN_TYPES = ("IMAGE", "IMAGE", "STRING")
@@ -40,7 +45,9 @@ class VAEReconstructImage:
         return float("nan")
 
     def run(self, vae, input_folder, target_resolution, diff_amplify,
-            blur_sigma, sil_thresh, sil_fill):
+            blur_sigma, sil_thresh, sil_fill, mode=""):
+        if is_skipped(mode, MODE_FOLDER):
+            return blank_result(f"skipped (mode={mode})")
         out_dir = folder_paths.get_temp_directory()
         os.makedirs(out_dir, exist_ok=True)
         if not os.path.isdir(input_folder):

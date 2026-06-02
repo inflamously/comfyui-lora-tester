@@ -6,10 +6,21 @@ the trainer actually fed the model) through a VAE and write a side-by-side
 ORIGINAL | RECONSTRUCTION | amplified DIFF | SILHOUETTE comparison, so you can
 SEE which detail the VAE preserves vs. crushes BEFORE spending a training run.
 
-Two nodes:
+Four nodes (Router is the front-end; the other three do the work):
+  VAEReconstructRouter - `mode` dropdown + one `input_folder`; emits
+                         (mode, folder_path, latent_path) strings. Wire `mode`
+                         into all three scan nodes (gates them); wire folder_path
+                         -> Image.input_folder, latent_path -> Latent.latent_folder.
+  VAEReconstructSingle - encode one IMAGE already in the graph (Load Image),
+                         diff the result. Quick single-image check.
   VAEReconstructImage  - encode source images in input_folder, diff the result.
   VAEReconstructLatent - decode ai-toolkit cached latents under latent_folder
                          and diff each against its exactly-cropped source image.
+
+Routing: every scan node takes an optional `mode` input and only runs when it
+matches its kind (ComfyUI executes every wired node, so non-matching ones return
+a blank passthrough). Empty `mode` (no Router) => the node just runs. See
+common/routing.py.
 
 Latent-scan details: ai-toolkit names each cache file
 `{image_basename_no_ext}_{md5hash}.safetensors`, so the source image is matched
@@ -27,23 +38,30 @@ Design: these nodes do NOT load a VAE. Wire ComfyUI's "Load VAE" node into the
 Package layout:
     common/       - image_utils, visualize        (generic IO + diff drawing)
     latentcache/  - bucket, flux2, latent_cache    (ai-toolkit cache domain)
-    image_scan/   - mode, node                      (VAEReconstructImage)
-    latent_scan/  - mode, node                      (VAEReconstructLatent)
+    modes/        - single, image, latent          (the work functions)
+    nodes/        - router, single, image, latent   (the ComfyUI node classes)
 """
 
-from .image_scan.node import VAEReconstructImage
-from .latent_scan.node import VAEReconstructLatent
+from .nodes.router import VAEReconstructRouter
+from .nodes.single import VAEReconstructSingle
+from .nodes.image import VAEReconstructImage
+from .nodes.latent import VAEReconstructLatent
 
 NODE_CLASS_MAPPINGS = {
+    "VAEReconstructRouter": VAEReconstructRouter,
+    "VAEReconstructSingle": VAEReconstructSingle,
     "VAEReconstructImage": VAEReconstructImage,
     "VAEReconstructLatent": VAEReconstructLatent,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "VAEReconstructRouter": "VAE Reconstruct - Router (Dataset QA)",
+    "VAEReconstructSingle": "VAE Reconstruct - Single Image (Dataset QA)",
     "VAEReconstructImage": "VAE Reconstruct - Image Scan (Dataset QA)",
     "VAEReconstructLatent": "VAE Reconstruct - Latent Scan (Dataset QA)",
 }
 
 __all__ = [
-    "VAEReconstructImage", "VAEReconstructLatent",
+    "VAEReconstructRouter",
+    "VAEReconstructSingle", "VAEReconstructImage", "VAEReconstructLatent",
     "NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS",
 ]
