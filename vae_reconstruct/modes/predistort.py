@@ -23,7 +23,10 @@ import numpy as np
 import torch
 
 from ..common.image_utils import _resize_long_edge, _to_tensor, _to_pil
-from ..common.visualize import _label_panel, _diff_to_sil_tensor, _pad_batch, _text_banner
+from ..common.visualize import (
+    _label_panel, _diff_to_sil_tensor, _diff_to_hard_sil_tensor, _pad_batch,
+    _text_banner,
+)
 
 
 def _mae(a, b):
@@ -117,13 +120,15 @@ def _corr_strip(orig, baseline, corrected, diff_amplify, blur_sigma, sil_thresh,
     orig, baseline, corrected = orig[:h, :w, :], baseline[:h, :w, :], corrected[:h, :w, :]
     diff = ((orig - corrected).abs() * float(diff_amplify)).clamp(0, 1)
     sil = _diff_to_sil_tensor(diff, blur_sigma, sil_thresh, sil_fill)
+    hard_sil = _diff_to_hard_sil_tensor(diff, blur_sigma, sil_fill)
     strip = torch.cat([
         _label_panel(orig, "ORIGINAL (target)"),
         _label_panel(baseline, "BASELINE (encode->decode)"),
         _label_panel(corrected, "CORRECTED (predistort->round-trip)"),
         _label_panel(diff, "DIFF vs CORRECTED - bright = residual loss"),
+        _label_panel(hard_sil, "HARD SILHOUETTE - white = strongest kept detail"),
     ], dim=1)
-    return strip, sil
+    return strip, sil, hard_sil
 
 
 def _frange(lo, hi, step):
@@ -171,7 +176,7 @@ def _make_pbar(total):
 def run_predistort(vae, image, target_resolution, fit_mode, curve_bins, strength,
                    safe_revert, sweep, sweep_min, sweep_max, sweep_step,
                    diff_amplify, blur_sigma, sil_thresh, sil_fill):
-    strips, sils, pre_imgs, lines = [], [], [], []
+    strips, sils, hard_sils, pre_imgs, lines = [], [], [], [], []
     s = float(strength)
     k = int(curve_bins)
     cand = _frange(sweep_min, sweep_max, sweep_step) if sweep else [s]
@@ -211,8 +216,9 @@ def run_predistort(vae, image, target_resolution, fit_mode, curve_bins, strength
             chosen_s, corr_mae, used_pre, corrected, note = (
                 0.0, base_mae, orig[0], recon0[0], " (no gain; kept baseline)")
 
-        strip, sil = _corr_strip(orig[0], recon0[0], corrected,
-                                 diff_amplify, blur_sigma, sil_thresh, sil_fill)
+        strip, sil, hard_sil = _corr_strip(
+            orig[0], recon0[0], corrected,
+            diff_amplify, blur_sigma, sil_thresh, sil_fill)
 
         # Bake the measured stats (and the sweep table) onto the preview.
         drop = (1 - corr_mae / base_mae) * 100 if base_mae > 0 else 0.0
@@ -230,6 +236,7 @@ def run_predistort(vae, image, target_resolution, fit_mode, curve_bins, strength
 
         strips.append(strip)
         sils.append(sil)
+        hard_sils.append(hard_sil)
         pre_imgs.append(used_pre)
 
         full = " | ".join(banner_lines)
@@ -240,4 +247,5 @@ def run_predistort(vae, image, target_resolution, fit_mode, curve_bins, strength
            else f"strength={s}")
     status = (f"Predistort-corrected {len(strips)} image(s) "
               f"[fit={fit_mode}, bins={k}, {tag}]\n" + "\n".join(lines))
-    return (_pad_batch(strips), _pad_batch(sils), _pad_batch(pre_imgs), status)
+    return (_pad_batch(strips), _pad_batch(sils), _pad_batch(hard_sils),
+            _pad_batch(pre_imgs), status)

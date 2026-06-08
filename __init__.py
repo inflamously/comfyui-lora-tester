@@ -6,6 +6,7 @@ from .vae_reconstruct import (
     VAEReconstructRouter, VAEReconstructSingle, VAEReconstructImage, VAEReconstructLatent,
     VAEReconstructOptimize, VAEReconstructPredistort,
 )
+from .highlight_declip import HighlightDeclip
 
 NODE_CLASS_MAPPINGS = {
     "LoraStrengthStepper": LoraStrengthStepper,
@@ -17,7 +18,8 @@ NODE_CLASS_MAPPINGS = {
     "VAEReconstructImage": VAEReconstructImage,
     "VAEReconstructLatent": VAEReconstructLatent,
     "VAEReconstructOptimize": VAEReconstructOptimize,
-    "VAEReconstructPredistort": VAEReconstructPredistort
+    "VAEReconstructPredistort": VAEReconstructPredistort,
+    "HighlightDeclip": HighlightDeclip
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -30,5 +32,6 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "VAEReconstructImage": "VAE Reconstruct - Image Scan (Dataset QA)",
     "VAEReconstructLatent": "VAE Reconstruct - Latent Scan (Dataset QA)",
     "VAEReconstructOptimize": "VAE Reconstruct - Latent Optimize (Round-Trip)",
-    "VAEReconstructPredistort": "VAE Reconstruct - Predistort Correct (Round-Trip)"
+    "VAEReconstructPredistort": "VAE Reconstruct - Predistort Correct (Round-Trip)",
+    "HighlightDeclip": "Highlight De-Clip (color bleed)"
 }

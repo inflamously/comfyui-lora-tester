@@ -22,9 +22,9 @@ def run_image_mode(vae, input_folder, target_resolution,
             if str(f).lower().endswith(IMAGE_EXTS):
                 imagepaths.append(Path(root) / f)
     if not imagepaths:
-        return blank_result(f"No images found in {input_folder}")
+        return blank_result(f"No images found in {input_folder}", image_outputs=3)
 
-    strips, sils, ok = [], [], 0
+    strips, sils, hard_sils, ok = [], [], [], 0
     for fpath in imagepaths:
         try:
             img = _resize_long_edge(_load_image(fpath), target_resolution)
@@ -32,18 +32,19 @@ def run_image_mode(vae, input_folder, target_resolution,
             latent = vae.encode(px[:, :, :, :3])
             recon = vae.decode(latent)[0].clamp(0, 1)
             orig = px[0]
-            strip, sil = _build_strip(orig, recon, "ORIGINAL",
-                                      "RECONSTRUCTION (VAE result)",
-                                      diff_amplify, blur_sigma, sil_thresh, sil_fill)
+            strip, sil, hard_sil = _build_strip(
+                orig, recon, "ORIGINAL", "RECONSTRUCTION (VAE result)",
+                diff_amplify, blur_sigma, sil_thresh, sil_fill)
             _to_pil(strip).save(os.path.join(out_dir, f"{fpath.stem}_compare.png"))
             strips.append(strip)
             sils.append(sil)
+            hard_sils.append(hard_sil)
             ok += 1
             print(f"[VAEReconstruct] {fpath} OK")
         except Exception as e:
             print(f"[VAEReconstruct] {fpath} FAILED: {e}")
 
     if not strips:
-        return blank_result(f"Processed 0/{len(imagepaths)} (all failed)")
-    return (_pad_batch(strips), _pad_batch(sils),
+        return blank_result(f"Processed 0/{len(imagepaths)} (all failed)", image_outputs=3)
+    return (_pad_batch(strips), _pad_batch(sils), _pad_batch(hard_sils),
             f"Processed {ok}/{len(imagepaths)} -> {out_dir}")

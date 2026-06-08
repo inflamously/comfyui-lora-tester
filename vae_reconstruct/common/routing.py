@@ -20,7 +20,7 @@ def is_skipped(mode, my_mode):
     return bool(mode) and mode != my_mode
 
 
-def blank_result(msg):
-    """Standard (previews, silhouettes, status) for a skipped / empty node."""
+def blank_result(msg, image_outputs=2):
+    """Standard image blanks plus status for a skipped / empty node."""
     blank = torch.zeros(1, 16, 16, 3)
-    return (blank, blank, msg)
+    return tuple(blank for _ in range(image_outputs)) + (msg,)

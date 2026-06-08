@@ -32,14 +32,14 @@ class VAEReconstructSingle:
             },
         }
 
-    RETURN_TYPES = ("IMAGE", "IMAGE", "STRING")
-    RETURN_NAMES = ("previews", "silhouettes", "status")
+    RETURN_TYPES = ("IMAGE", "IMAGE", "IMAGE", "STRING")
+    RETURN_NAMES = ("previews", "silhouettes", "hard_silhouettes", "status")
     FUNCTION = "run"
     CATEGORY = "dataset/qa"
 
     def run(self, vae, image, target_resolution, diff_amplify,
             blur_sigma, sil_thresh, sil_fill, mode=""):
         if is_skipped(mode, MODE_SINGLE):
-            return blank_result(f"skipped (mode={mode})")
+            return blank_result(f"skipped (mode={mode})", image_outputs=3)
         return run_single_image(vae, image, target_resolution,
                                 diff_amplify, blur_sigma, sil_thresh, sil_fill)

@@ -113,11 +113,11 @@ def _build_compare(recon, bw, bh, src, src_img, src_fit,
                    diff_amplify, blur_sigma, sil_thresh, sil_fill):
     """Build SOURCE|CACHED|DIFF|SIL strip, or CACHED-only when no source matched."""
     if src is None:
-        strip, sil = _build_strip(
+        strip, sil, hard_sil = _build_strip(
             recon, recon, f"CACHED LATENT (decoded) {bw}x{bh}",
             "(no source matched)",
             diff_amplify, blur_sigma, sil_thresh, sil_fill, with_diff=False)
-        return strip, sil
+        return strip, sil, hard_sil
 
     if src_fit is not None:
         fit, how = src_fit, "exact crop (meta)"
@@ -126,16 +126,16 @@ def _build_compare(recon, bw, bh, src, src_img, src_fit,
     if fit.size != (bw, bh):  # safety: align to decoded size for the diff
         fit = fit.resize((bw, bh), RESAMPLE)
     orig = _to_tensor(fit)[0]
-    strip, sil = _build_strip(
+    strip, sil, hard_sil = _build_strip(
         orig, recon, f"SOURCE {src.name} ({how})",
         f"CACHED LATENT (decoded) {bw}x{bh}",
         diff_amplify, blur_sigma, sil_thresh, sil_fill, with_diff=True)
-    return strip, sil
+    return strip, sil, hard_sil
 
 
 def _process_cache(lpath, idx, vae, expected_ch, scoped_images, latent_key,
                    scale, shift, diff_amplify, blur_sigma, sil_thresh, sil_fill, out_dir):
-    """Decode one cache file -> (strip, sil, src). Raises on failure."""
+    """Decode one cache file -> (strip, sil, hard_sil, src). Raises on failure."""
     latent, disk_dtype = _load_latent(lpath, latent_key)
     _, meta = _read_meta(lpath)
     if idx < 3:
@@ -147,21 +147,23 @@ def _process_cache(lpath, idx, vae, expected_ch, scoped_images, latent_key,
     latent, note = _to_decode_space(latent, vae, expected_ch, src_fit)
     recon, bw, bh = _decode(latent, vae, scale, shift)
 
-    strip, sil = _build_compare(recon, bw, bh, src, src_img, src_fit,
-                                diff_amplify, blur_sigma, sil_thresh, sil_fill)
+    strip, sil, hard_sil = _build_compare(
+        recon, bw, bh, src, src_img, src_fit,
+        diff_amplify, blur_sigma, sil_thresh, sil_fill)
     _to_pil(strip).save(os.path.join(out_dir, f"{lpath.stem}_latent_compare.png"))
 
     tag = f" <- {src.name}" if src is not None else " (no source)"
     print(f"[VAEReconstruct/latent] {lpath.name} -> {bw}x{bh}{tag}"
           + (f" [{note}]" if note else ""))
-    return strip, sil, src
+    return strip, sil, hard_sil, src
 
 
 def run_latent_mode(vae, latent_folder, input_folder, latent_key, scale, shift,
                     diff_amplify, blur_sigma, sil_thresh, sil_fill, out_dir):
     latpaths = sorted(p for p in Path(latent_folder).rglob("*.safetensors") if p.is_file())
     if not latpaths:
-        return blank_result(f"No .safetensors latents found in {latent_folder}")
+        return blank_result(
+            f"No .safetensors latents found in {latent_folder}", image_outputs=3)
 
     expected_ch = getattr(vae, "latent_channels", None)
     img_root = input_folder if (input_folder and input_folder.strip()) else None
@@ -169,14 +171,15 @@ def run_latent_mode(vae, latent_folder, input_folder, latent_key, scale, shift,
 
     _print_run_header(latpaths, expected_ch, latent_folder, img_root)
 
-    strips, sils, ok, no_src, miss = [], [], 0, 0, []
+    strips, sils, hard_sils, ok, no_src, miss = [], [], [], 0, 0, []
     for idx, lpath in enumerate(latpaths):
         try:
-            strip, sil, src = _process_cache(
+            strip, sil, hard_sil, src = _process_cache(
                 lpath, idx, vae, expected_ch, scoped_images, latent_key,
                 scale, shift, diff_amplify, blur_sigma, sil_thresh, sil_fill, out_dir)
             strips.append(strip)
             sils.append(sil)
+            hard_sils.append(hard_sil)
             ok += 1
             if src is None:
                 no_src += 1
@@ -186,9 +189,9 @@ def run_latent_mode(vae, latent_folder, input_folder, latent_key, scale, shift,
             print(f"[VAEReconstruct/latent] {lpath.name} FAILED: {e}")
 
     if not strips:
-        return blank_result(f"Decoded 0/{len(latpaths)} (all failed)")
+        return blank_result(f"Decoded 0/{len(latpaths)} (all failed)", image_outputs=3)
 
     msg = f"Decoded {ok}/{len(latpaths)} | {ok - no_src} matched, {no_src} unmatched -> {out_dir}"
     if no_src:
         msg += f" | unmatched e.g. {miss} (no image with that filename prefix found)"
-    return (_pad_batch(strips), _pad_batch(sils), msg)
+    return (_pad_batch(strips), _pad_batch(sils), _pad_batch(hard_sils), msg)

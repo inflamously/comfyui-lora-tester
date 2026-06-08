@@ -30,12 +30,13 @@ process_output; honest scoring/display always use the real `vae.decode`.
 
 import time
 
-import numpy as np
 import torch
 import torch.utils.checkpoint as _ckpt
 
 from ..common.image_utils import _resize_long_edge, _to_tensor, _to_pil
-from ..common.visualize import _label_panel, _diff_to_sil_tensor, _pad_batch
+from ..common.visualize import (
+    _label_panel, _diff_to_sil_tensor, _diff_to_hard_sil_tensor, _pad_batch,
+)
 
 
 def _mae_rms(a, b):
@@ -289,13 +290,15 @@ def _opt_strip(orig, baseline, optimized, diff_amplify, blur_sigma, sil_thresh, 
 
     diff = ((orig - optimized).abs() * float(diff_amplify)).clamp(0, 1)
     sil = _diff_to_sil_tensor(diff, blur_sigma, sil_thresh, sil_fill)
+    hard_sil = _diff_to_hard_sil_tensor(diff, blur_sigma, sil_fill)
     strip = torch.cat([
         _label_panel(orig, "ORIGINAL (target)"),
         _label_panel(baseline, "BASELINE (encode->decode)"),
         _label_panel(optimized, "OPTIMIZED (latent refit)"),
         _label_panel(diff, "DIFF vs OPTIMIZED - bright = residual loss"),
+        _label_panel(hard_sil, "HARD SILHOUETTE - white = strongest kept detail"),
     ], dim=1)
-    return strip, sil
+    return strip, sil, hard_sil
 
 
 def _is_oom(e):
@@ -305,7 +308,7 @@ def _is_oom(e):
 
 def run_latent_optimize(vae, image, target_resolution, steps, lr, loss_type,
                         patience, fp32_grad, diff_amplify, blur_sigma, sil_thresh, sil_fill):
-    strips, sils, opt_latents, lines = [], [], [], []
+    strips, sils, hard_sils, opt_latents, lines = [], [], [], [], []
     t0 = time.time()
     for i in range(int(image.shape[0])):
         pil = _resize_long_edge(_to_pil(image[i]), target_resolution)
@@ -326,10 +329,12 @@ def run_latent_optimize(vae, image, target_resolution, steps, lr, loss_type,
                     f"Original: {e}") from e
             raise
 
-        strip, sil = _opt_strip(px[0], baseline, optimized,
-                                diff_amplify, blur_sigma, sil_thresh, sil_fill)
+        strip, sil, hard_sil = _opt_strip(
+            px[0], baseline, optimized,
+            diff_amplify, blur_sigma, sil_thresh, sil_fill)
         strips.append(strip)
         sils.append(sil)
+        hard_sils.append(hard_sil)
         # The optimized latent IS the result - decode(best_z) is what we scored.
         # Re-encoding the pixels would throw the optimization away.
         opt_latents.append(best_z.detach().float().cpu())
@@ -345,4 +350,5 @@ def run_latent_optimize(vae, image, target_resolution, steps, lr, loss_type,
     status = (f"Latent-optimized {len(strips)} image(s) in {dt:.1f}s "
               f"[loss={loss_type}, lr={lr}, steps<={steps}]\n" + "\n".join(lines))
     print(f"[vae-rt-opt] done: {len(strips)} image(s), {dt:.1f}s")
-    return (_pad_batch(strips), _pad_batch(sils), {"samples": samples}, status)
+    return (_pad_batch(strips), _pad_batch(sils), _pad_batch(hard_sils),
+            {"samples": samples}, status)

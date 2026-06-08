@@ -42,8 +42,8 @@ class VAEReconstructLatent:
             },
         }
 
-    RETURN_TYPES = ("IMAGE", "IMAGE", "STRING")
-    RETURN_NAMES = ("previews", "silhouettes", "status")
+    RETURN_TYPES = ("IMAGE", "IMAGE", "IMAGE", "STRING")
+    RETURN_NAMES = ("previews", "silhouettes", "hard_silhouettes", "status")
     FUNCTION = "run"
     CATEGORY = "dataset/qa"
     OUTPUT_NODE = True
@@ -55,7 +55,7 @@ class VAEReconstructLatent:
     def run(self, vae, latent_folder, diff_amplify, blur_sigma, sil_thresh, sil_fill,
             mode="", input_folder="", latent_key="", scale=1.0, shift=0.0):
         if is_skipped(mode, MODE_LATENT):
-            return blank_result(f"skipped (mode={mode})")
+            return blank_result(f"skipped (mode={mode})", image_outputs=3)
         out_dir = folder_paths.get_temp_directory()
         os.makedirs(out_dir, exist_ok=True)
         if not (latent_folder and latent_folder.strip()):

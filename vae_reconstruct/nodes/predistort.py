@@ -48,8 +48,9 @@ class VAEReconstructPredistort:
             },
         }
 
-    RETURN_TYPES = ("IMAGE", "IMAGE", "IMAGE", "STRING")
-    RETURN_NAMES = ("previews", "silhouettes", "predistorted", "status")
+    RETURN_TYPES = ("IMAGE", "IMAGE", "IMAGE", "IMAGE", "STRING")
+    RETURN_NAMES = ("previews", "silhouettes", "hard_silhouettes",
+                    "predistorted", "status")
     FUNCTION = "run"
     CATEGORY = "dataset/qa/optimize"
 

@@ -44,8 +44,9 @@ class VAEReconstructOptimize:
             },
         }
 
-    RETURN_TYPES = ("IMAGE", "IMAGE", "LATENT", "STRING")
-    RETURN_NAMES = ("previews", "silhouettes", "optimized_latent", "status")
+    RETURN_TYPES = ("IMAGE", "IMAGE", "IMAGE", "LATENT", "STRING")
+    RETURN_NAMES = ("previews", "silhouettes", "hard_silhouettes",
+                    "optimized_latent", "status")
     FUNCTION = "run"
     CATEGORY = "dataset/qa/optimize"
 
