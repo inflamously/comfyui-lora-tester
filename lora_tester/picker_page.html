@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lora Picker</title>
+<style>
+    body { background: #1a1a1a; color: #ddd; font-family: sans-serif; margin: 0; padding: 24px; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    .hint { color: #888; font-size: 13px; margin-bottom: 20px; }
+    .pick { background: #222; border: 1px solid #555; border-radius: 8px; padding: 16px; margin-bottom: 24px; }
+    .captions { font-size: 12px; color: #888; margin: 4px 0 8px; }
+    .captions span { margin-right: 12px; }
+    #empty { color: #888; font-size: 14px; }
+    #status { position: fixed; bottom: 16px; right: 16px; background: #333; border: 1px solid #666;
+              border-radius: 6px; padding: 10px 16px; font-size: 13px; display: none; }
+</style>
+</head>
+<body>
+<h1>Lora Picker</h1>
+<div class="hint">Click cards to toggle keep / trash; hover a thumbnail for the full-size preview.
+    Trashed loras move to the folder's <code>trash/</code> subfolder.
+    This page polls for pending picks — leave it open while the workflow runs.</div>
+<div id="picks"></div>
+<div id="empty">No pending picks. Run the LoraPicker node, then come back (this page refreshes itself).</div>
+<div id="status"></div>
+<script type="module">
+import { buildPickUI, injectStyles } from "./picker_grid.js";
+
+injectStyles();
+const picksEl = document.getElementById("picks");
+const emptyEl = document.getElementById("empty");
+const statusEl = document.getElementById("status");
+let rendered = new Set(); // node_ids currently rendered
+
+function showStatus(msg, ms = 6000) {
+    statusEl.textContent = msg;
+    statusEl.style.display = "block";
+    clearTimeout(showStatus._t);
+    showStatus._t = setTimeout(() => (statusEl.style.display = "none"), ms);
+}
+
+function viewUrl(ref) {
+    return `/view?filename=${encodeURIComponent(ref.filename)}` +
+        `&type=${encodeURIComponent(ref.type)}` +
+        `&subfolder=${encodeURIComponent(ref.subfolder ?? "")}`;
+}
+
+function renderPick(payload) {
+    const { node_id, captions } = payload;
+
+    const box = document.createElement("div");
+    box.className = "pick";
+    box.dataset.nodeId = node_id;
+
+    const caps = document.createElement("div");
+    caps.className = "captions";
+    caps.innerHTML = "Captions: " + captions.map((c) => `<span></span>`).join("");
+    [...caps.querySelectorAll("span")].forEach((s, i) => (s.textContent = captions[i]));
+    box.appendChild(caps);
+
+    async function send(keep) {
+        try {
+            const resp = await fetch("/lora_picker/select", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ node_id, keep }),
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.ok) {
+                showStatus(data.error ?? `Request failed (${resp.status})`);
+                gridUI.setBusy(false);
+                return;
+            }
+            box.remove();
+            rendered.delete(node_id);
+            if (rendered.size === 0) emptyEl.style.display = "block";
+            showStatus(keep === null
+                ? "Kept all loras; nothing trashed."
+                : `Trashed ${data.moved.length}, kept ${data.kept.length}. Re-queue to continue the cull.`);
+        } catch (e) {
+            showStatus(`Selection failed: ${e}`);
+            gridUI.setBusy(false);
+        }
+    }
+
+    const gridUI = buildPickUI({
+        payload,
+        viewUrl,
+        compact: false,
+        onConfirm: (keep) => send(keep),
+        onKeepAll: () => send(null),
+    });
+    box.appendChild(gridUI.el);
+    picksEl.appendChild(box);
+}
+
+async function poll() {
+    try {
+        const resp = await fetch("/lora_picker/pending");
+        const data = await resp.json();
+        const pending = data.pending ?? [];
+        const ids = new Set(pending.map((p) => String(p.node_id)));
+        // Drop boxes whose pick was resolved elsewhere (e.g. the ComfyUI dialog).
+        for (const box of [...picksEl.children]) {
+            if (!ids.has(box.dataset.nodeId)) {
+                box.remove();
+                rendered.delete(box.dataset.nodeId);
+            }
+        }
+        for (const payload of pending) {
+            const id = String(payload.node_id);
+            if (!rendered.has(id)) {
+                rendered.add(id);
+                renderPick(payload);
+            }
+        }
+        emptyEl.style.display = rendered.size === 0 ? "block" : "none";
+    } catch (e) {
+        showStatus(`Polling failed: ${e}`, 3000);
+    }
+}
+
+poll();
+setInterval(poll, 3000);
+</script>
+</body>
+</html>
