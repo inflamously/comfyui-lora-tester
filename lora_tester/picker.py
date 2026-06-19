@@ -117,6 +117,23 @@ def _picker_url() -> str:
     return f"http://127.0.0.1:{port}/lora_picker/"
 
 
+def _save_previews(raw_images: list, labeled_images: list) -> list[dict]:
+    """Save a 256px thumb and the labeled full-res image per caption.
+
+    Returns one ``{"thumb": ref, "full": ref}`` pair per caption so the UI
+    can show small grid cells but a full-resolution hover preview.
+    """
+    previewer = nodes.PreviewImage()
+    refs = []
+    # Save one by one: images of differently sized sources may not stack.
+    for raw, labeled in zip(raw_images, labeled_images):
+        thumb = previewer.save_images(downscale(raw, THUMBNAIL_SIZE).unsqueeze(0),
+                                      filename_prefix="lora_picker")
+        full = previewer.save_images(labeled.unsqueeze(0), filename_prefix="lora_picker_full")
+        refs.append({"thumb": thumb["ui"]["images"][0], "full": full["ui"]["images"][0]})
+    return refs
+
+
 class LoraPicker:
 
     @classmethod
@@ -176,22 +193,6 @@ class LoraPicker:
         cond, pooled = clip.encode_from_tokens(tokens, return_pooled=True)
         return [[cond, {"pooled_output": pooled}]]
 
-    def _save_previews(self, raw_images: list, labeled_images: list) -> list[dict]:
-        """Save a 256px thumb and the labeled full-res image per caption.
-
-        Returns one ``{"thumb": ref, "full": ref}`` pair per caption so the UI
-        can show small grid cells but a full-resolution hover preview.
-        """
-        previewer = nodes.PreviewImage()
-        refs = []
-        # Save one by one: images of differently sized sources may not stack.
-        for raw, labeled in zip(raw_images, labeled_images):
-            thumb = previewer.save_images(downscale(raw, THUMBNAIL_SIZE).unsqueeze(0),
-                                          filename_prefix="lora_picker")
-            full = previewer.save_images(labeled.unsqueeze(0), filename_prefix="lora_picker_full")
-            refs.append({"thumb": thumb["ui"]["images"][0], "full": full["ui"]["images"][0]})
-        return refs
-
     def pick(self, model, clip, vae, negative, folder_path, captions, strength, min_count,
              cfg, steps, latent_image, sampler_name, scheduler, seed, unique_id=None):
         folder = Path(folder_path)
@@ -231,7 +232,7 @@ class LoraPicker:
                 current_row.append(labeled)
 
             row_tensors[lora_file.name] = torch.cat(current_row, dim=2)
-            row_images[lora_file.name] = self._save_previews(raw_images, full_images)
+            row_images[lora_file.name] = _save_previews(raw_images, full_images)
 
         names = [p.name for p in lora_files]
 

@@ -1,6 +1,7 @@
 from .differ import LoraDiffer
 from .folder_differ import LoraFolderDiffer
 from .picker import LoraPicker
+from .picker_advanced import LoraPickerAdvanced
 from .stepper import LoraFolderStepper, LoraStrengthStepper
 
 __all__ = [
@@ -8,5 +9,6 @@ __all__ = [
     "LoraFolderDiffer",
     "LoraFolderStepper",
     "LoraPicker",
+    "LoraPickerAdvanced",
     "LoraStrengthStepper",
 ]

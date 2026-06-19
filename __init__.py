@@ -1,6 +1,7 @@
 from .highlight_declip import HighlightDeclip
 from .lora_tester import (
-    LoraDiffer, LoraFolderDiffer, LoraFolderStepper, LoraPicker, LoraStrengthStepper,
+    LoraDiffer, LoraFolderDiffer, LoraFolderStepper, LoraPicker, LoraPickerAdvanced,
+    LoraStrengthStepper,
 )
 from .vae_reconstruct import (
     VAEReconstructRouter, VAEReconstructSingle, VAEReconstructImage, VAEReconstructLatent,
@@ -16,6 +17,7 @@ NODE_CLASS_MAPPINGS = {
     "LoraFolderDiffer": LoraFolderDiffer,
     "LoraFolderStepper": LoraFolderStepper,
     "LoraPicker": LoraPicker,
+    "LoraPickerAdvanced": LoraPickerAdvanced,
     "VAEReconstructRouter": VAEReconstructRouter,
     "VAEReconstructSingle": VAEReconstructSingle,
     "VAEReconstructImage": VAEReconstructImage,
@@ -31,6 +33,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LoraFolderDiffer": "Lora Folder Differ",
     "LoraFolderStepper": "Lora Folder Stepper",
     "LoraPicker": "Lora Picker (interactive cull)",
+    "LoraPickerAdvanced": "Lora Picker Advanced (SCA cull)",
     "VAEReconstructRouter": "VAE Reconstruct - Router (Dataset QA)",
     "VAEReconstructSingle": "VAE Reconstruct - Single Image (Dataset QA)",
     "VAEReconstructImage": "VAE Reconstruct - Image Scan (Dataset QA)",

@@ -149,7 +149,7 @@ app.registerExtension({
     name: "lora_tester.lora_picker",
 
     beforeRegisterNodeDef(nodeType, nodeData) {
-        if (nodeData.name !== "LoraPicker") return;
+        if (nodeData.name !== "LoraPicker" && nodeData.name !== "LoraPickerAdvanced") return;
         const onNodeCreated = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {
             onNodeCreated?.apply(this, arguments);
