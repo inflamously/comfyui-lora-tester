@@ -43,6 +43,7 @@ function buildPickerUI(node) {
 
         setPlaceholder(text) {
             this.payload = null;
+            this.gridUI?.destroy();
             this.gridUI = null;
             root.innerHTML = "";
             const msg = document.createElement("div");
@@ -53,6 +54,7 @@ function buildPickerUI(node) {
 
         show(payload) {
             this.payload = payload;
+            this.gridUI?.destroy();
             root.innerHTML = "";
             this.gridUI = buildPickUI({
                 payload,
@@ -63,7 +65,7 @@ function buildPickerUI(node) {
             });
             root.appendChild(this.gridUI.el);
             node.setSize([Math.max(node.size[0], 560), Math.max(node.size[1], WIDGET_HEIGHT + 120)]);
-            node.setDirtyCanvas(true, true);
+            node.setDirtyCanvas(true, false);
         },
 
         async send(keep) {

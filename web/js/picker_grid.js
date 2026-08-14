@@ -80,11 +80,13 @@ function wireHover(img, fullSrc, caption) {
     img.addEventListener("mouseenter", () => {
         ensureOverlay();
         const token = ++hoverToken;
-        overlayImg.src = fullSrc; // starts preloading immediately
         overlayCaption.textContent = caption;
         clearTimeout(hoverTimer);
         hoverTimer = setTimeout(() => {
-            if (token === hoverToken) overlay.classList.add("lp-visible");
+            if (token === hoverToken) {
+                overlayImg.src = fullSrc; // only fetch if cursor actually lingered
+                overlay.classList.add("lp-visible");
+            }
         }, HOVER_DELAY_MS);
     });
     img.addEventListener("mouseleave", hideOverlay);
@@ -150,7 +152,7 @@ export function buildPickUI({ payload, viewUrl, onConfirm, onKeepAll, compact = 
 
     function renderPage() {
         hideOverlay();
-        grid.innerHTML = "";
+        grid.replaceChildren();
         for (const lora of loras.slice(page * pageSize, (page + 1) * pageSize)) {
             const card = document.createElement("div");
             card.className = "lp-card";
@@ -159,8 +161,11 @@ export function buildPickUI({ payload, viewUrl, onConfirm, onKeepAll, compact = 
             thumbs.className = "lp-thumbs";
             lora.images.forEach((pair, j) => {
                 const img = document.createElement("img");
-                img.src = viewUrl(pair.thumb);
-                wireHover(img, viewUrl(pair.full), `${lora.name} — ${captions[j] ?? ""}`);
+                const thumbUrl = viewUrl(pair.thumb);
+                const fullUrl = viewUrl(pair.full);
+                img.src = thumbUrl;
+                img.loading = "lazy";
+                wireHover(img, fullUrl, `${lora.name} — ${captions[j] ?? ""}`);
                 thumbs.appendChild(img);
             });
 
@@ -243,7 +248,12 @@ export function buildPickUI({ payload, viewUrl, onConfirm, onKeepAll, compact = 
     });
     observer.observe(grid);
 
+    function destroy() {
+        clearTimeout(resizeTimer);
+        observer.disconnect();
+    }
+
     refreshCounter();
     renderPage();
-    return { el, selected, setBusy };
+    return { el, selected, setBusy, destroy };
 }
